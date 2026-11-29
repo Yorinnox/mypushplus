@@ -1,4 +1,5 @@
 import os
+import sys
 import json
 import math
 import requests
@@ -17,6 +18,7 @@ from datetime import datetime, timedelta
 HISTORY_FILE = "history.csv"
 CHART_FILE = "history.png"
 TZ_BJ = pytz.timezone('Asia/Shanghai')
+PUSH_AFTER_HOUR = 6  # 每天北京时间 6 点之后的第一次运行才推送，其余运行只记录 history.csv
 
 def color_text(val, text):
     if val > 0:
@@ -83,6 +85,20 @@ def find_closest_record(df_hist, target_dt):
     time_diffs = (df_hist["dt"] - target_dt).abs()
     best_idx = time_diffs.idxmin()
     return df_hist.loc[best_idx]
+
+def is_first_run_today(df_hist, now_dt):
+    """
+    判断本次运行是否为今天（北京时间）PUSH_AFTER_HOUR 点之后的第一次运行。
+    必须在把本次快照追加进 df_hist 之前调用。
+    """
+    if now_dt.hour < PUSH_AFTER_HOUR:
+        return False
+    if df_hist.empty:
+        return True
+    dts = pd.to_datetime(df_hist["timestamp"], utc=True).dt.tz_convert(TZ_BJ)
+    window_start = now_dt.replace(hour=PUSH_AFTER_HOUR, minute=0, second=0, microsecond=0)
+    return not (dts >= window_start).any()
+
 def get_baseline_pnl(df_hist, now_net, now_principal, now_dt):
     """
     精准锚定 0 点寻找最近历史快照计算 日/周/月/年 盈亏
@@ -143,24 +159,25 @@ def plot_performance_chart(df_hist):
 
     fig, ax = plt.subplots(figsize=(10, 5), dpi=200)
 
-    # 绘制折线
+    # 绘制折线：只画净资产一条线，单色，不带任何盈亏含义
     ax.plot(df_hist["dt"], df_hist["net_assets"], label="Net Assets", color="#1a73e8", linewidth=2.5)
-    ax.plot(df_hist["dt"], df_hist["principal"], label="Baseline", color="#80868b", linewidth=1.8, linestyle="--")
 
-    # 填充颜色区域代表超额盈亏
-    ax.fill_between(df_hist["dt"], df_hist["net_assets"], df_hist["principal"], 
-                    where=(df_hist["net_assets"] >= df_hist["principal"]),
-                    facecolor='#ea4335', alpha=0.15, interpolate=True)
-    ax.fill_between(df_hist["dt"], df_hist["net_assets"], df_hist["principal"], 
-                    where=(df_hist["net_assets"] < df_hist["principal"]),
-                    facecolor='#34a853', alpha=0.15, interpolate=True)
+    # 【已停用】成本线与红绿盈亏填充，恢复时连同下面的 legend 一起取消注释
+    # ax.plot(df_hist["dt"], df_hist["principal"], label="Baseline", color="#80868b", linewidth=1.8, linestyle="--")
+    # ax.fill_between(df_hist["dt"], df_hist["net_assets"], df_hist["principal"],
+    #                 where=(df_hist["net_assets"] >= df_hist["principal"]),
+    #                 facecolor='#ea4335', alpha=0.15, interpolate=True)
+    # ax.fill_between(df_hist["dt"], df_hist["net_assets"], df_hist["principal"],
+    #                 where=(df_hist["net_assets"] < df_hist["principal"]),
+    #                 facecolor='#34a853', alpha=0.15, interpolate=True)
 
     # 日期轴格式化
     ax.xaxis.set_major_formatter(mdates.DateFormatter('%m-%d', tz=TZ_BJ))
     ax.yaxis.set_major_formatter(ticker.FuncFormatter(lambda x, _: f'¥{x:,.0f}'))
 
-    ax.set_title("Portfolio Growth vs. Cash Baseline", fontsize=14, pad=12, weight='bold')
-    ax.legend(frameon=True, facecolor="white", edgecolor="none", loc="upper left")
+    # ax.set_title("Portfolio Growth vs. Cash Baseline", fontsize=14, pad=12, weight='bold')
+    # ax.legend(frameon=True, facecolor="white", edgecolor="none", loc="upper left")
+    ax.set_title("Net Assets", fontsize=14, pad=12, weight='bold')
     plt.tight_layout()
     plt.savefig(CHART_FILE)
     plt.close()
@@ -215,23 +232,25 @@ def evaluate():
     now_dt = datetime.now(TZ_BJ)
     df_hist = load_or_init_history()
     
-    # ====== 【新增：判断是否创新高】 ======
-    is_ath = False
-    past_ath = 0.0
-    ath_diff = 0.0
-    if not df_hist.empty and len(df_hist) >= 1:
-        past_ath = float(df_hist["net_assets"].max())
-        # 净资产高于历史峰值 1 元以上视作创新高（防浮点误差）
-        if net_now > past_ath + 1.0:
-            is_ath = True
-            ath_diff = net_now - past_ath
+    # ====== 【已停用：判断是否创新高】历史最高点也是一种锚，不再展示 ======
+    # is_ath = False
+    # past_ath = 0.0
+    # ath_diff = 0.0
+    # if not df_hist.empty and len(df_hist) >= 1:
+    #     past_ath = float(df_hist["net_assets"].max())
+    #     # 净资产高于历史峰值 1 元以上视作创新高（防浮点误差）
+    #     if net_now > past_ath + 1.0:
+    #         is_ath = True
+    #         ath_diff = net_now - past_ath
     # ====================================
 
-    # 接收新增的 year_pnl
-    day_pnl, week_pnl, month_pnl, year_pnl = get_baseline_pnl(df_hist, net_now, init_cap, now_dt)
+    # 每天只推送一次：必须在追加本次快照之前判断
+    should_push = is_first_run_today(df_hist, now_dt)
 
-    total_pnl = net_now - init_cap
-    total_pnl_pct = (total_pnl / init_cap) * 100
+    # 【已停用】盈亏展示：不再关注成本价与区间盈亏，后悔了取消注释即可恢复
+    # day_pnl, week_pnl, month_pnl, year_pnl = get_baseline_pnl(df_hist, net_now, init_cap, now_dt)
+    # total_pnl = net_now - init_cap
+    # total_pnl_pct = (total_pnl / init_cap) * 100
 
     # 保存最新快照（剔除临时计算列 dt）
     new_row = {
@@ -246,7 +265,7 @@ def evaluate():
     save_df = df_hist.drop(columns=["dt"], errors="ignore")
     save_df.to_csv(HISTORY_FILE, index=False)
 
-    # 绘图
+    # 绘图（只画净资产单线）
     has_chart = plot_performance_chart(df_hist)
 
     # 调仓逻辑计算
@@ -292,19 +311,20 @@ def evaluate():
         "net_assets": net_now,
         "leverage": leverage,
         "target_leverage": cfg["target_leverage"],
-        "total_pnl": total_pnl,
-        "total_pnl_pct": total_pnl_pct,
-        "day_pnl": day_pnl,
-        "week_pnl": week_pnl,
-        "month_pnl": month_pnl,
-        "year_pnl": year_pnl,
+        # "total_pnl": total_pnl,
+        # "total_pnl_pct": total_pnl_pct,
+        # "day_pnl": day_pnl,
+        # "week_pnl": week_pnl,
+        # "month_pnl": month_pnl,
+        # "year_pnl": year_pnl,
+        "should_push": should_push,
         "asset_states": asset_states,
         "actions": actions,
         "leverage_triggered": leverage_triggered,
         "has_chart": has_chart,
-        "is_ath": is_ath,
-        "past_ath": past_ath,
-        "ath_diff": ath_diff,
+        # "is_ath": is_ath,
+        # "past_ath": past_ath,
+        # "ath_diff": ath_diff,
     }
 
 def send_notification(d):
@@ -314,42 +334,47 @@ def send_notification(d):
         return
 
     has_actions = len(d["actions"]) > 0 or d["leverage_triggered"]
-    is_ath = d.get("is_ath", False)
 
     # 1. 动态生成标题标签
-    if is_ath and has_actions:
-        status_tag = "🎉⚠️【新高+调仓】"
-    elif is_ath:
-        status_tag = "🎉【新高】"
-    elif has_actions:
+    # 【已停用】新高标签，恢复时连同 evaluate() 里的新高判断一起取消注释
+    # is_ath = d.get("is_ath", False)
+    # if is_ath and has_actions:
+    #     status_tag = "🎉⚠️【新高+调仓】"
+    # elif is_ath:
+    #     status_tag = "🎉【新高】"
+    # elif has_actions:
+    if has_actions:
         status_tag = "⚠️【调仓】"
     else:
         status_tag = "📊"
 
-    base_title = f"{d['day_pnl'][0]:+.0f}, {d['net_assets']:.0f}"
+    # base_title = f"{d['day_pnl'][0]:+.0f}, {d['net_assets']:.0f}"  # 【已停用】标题里的今日盈亏
+    base_title = f"{d['net_assets']:.0f}"
     title = f"{status_tag} {base_title}"
 
     lines = []
 
-    # 2. 创新高专属庆祝横幅
-    if is_ath:
-        lines.extend([
-            "> 🏆 **恭喜！净资产创历史新高！**",
-            f"> 突破前高 `¥{d['past_ath']:,.0f}`，刷新纪录至 **¥{d['net_assets']:,.0f}** (+¥{d['ath_diff']:,.0f}) 🚀🚀🚀\n"
-        ])
+    # 2. 【已停用】创新高专属庆祝横幅
+    # if is_ath:
+    #     lines.extend([
+    #         "> 🏆 **恭喜！净资产创历史新高！**",
+    #         f"> 突破前高 `¥{d['past_ath']:,.0f}`，刷新纪录至 **¥{d['net_assets']:,.0f}** (+¥{d['ath_diff']:,.0f}) 🚀🚀🚀\n"
+    #     ])
 
-    # 3. 净资产旁如果创新高，加上 👑 ATH 勋章
-    ath_badge = " 👑 **ATH**" if is_ath else ""
+    # 3. 【已停用】净资产旁的 👑 ATH 勋章，恢复时把下一行换回注释里的写法
+    # ath_badge = " 👑 **ATH**" if is_ath else ""
+    ath_badge = ""
 
     lines.extend([
         f"### {status_tag} 组合状态概览",
         f"- **总资产**: ¥{d['total_assets']:,.0f} | **净资产**: **¥{d['net_assets']:,.0f}**{ath_badge}",
-        f"- **实际杠杆**: **{d['leverage']:.4f}x** (目标: {d['target_leverage']}x)",
-        f"- **今日盈亏**: {format_pnl_str(d['day_pnl'][0], d['day_pnl'][1])}",
-        f"- **本周盈亏**: {format_pnl_str(d['week_pnl'][0], d['week_pnl'][1])}",
-        f"- **本月盈亏**: {format_pnl_str(d['month_pnl'][0], d['month_pnl'][1])}",
-        f"- **本年盈亏**: {format_pnl_str(d['year_pnl'][0], d['year_pnl'][1])}",
-        f"- **总累计盈亏**: {format_pnl_str(d['total_pnl'], d['total_pnl_pct'])}\n",
+        f"- **实际杠杆**: **{d['leverage']:.4f}x** (目标: {d['target_leverage']}x)\n",
+        # 【已停用】盈亏展示，恢复时连同 evaluate() 里的对应注释一起取消
+        # f"- **今日盈亏**: {format_pnl_str(d['day_pnl'][0], d['day_pnl'][1])}",
+        # f"- **本周盈亏**: {format_pnl_str(d['week_pnl'][0], d['week_pnl'][1])}",
+        # f"- **本月盈亏**: {format_pnl_str(d['month_pnl'][0], d['month_pnl'][1])}",
+        # f"- **本年盈亏**: {format_pnl_str(d['year_pnl'][0], d['year_pnl'][1])}",
+        # f"- **总累计盈亏**: {format_pnl_str(d['total_pnl'], d['total_pnl_pct'])}\n",
     ])
 
     # 如果有折线图，通过 jsDelivr/Raw 嵌入图片
@@ -386,4 +411,9 @@ def send_notification(d):
 
 if __name__ == "__main__":
     data = evaluate()
-    send_notification(data)
+    # 手动想强制推送时：python main.py --force，或设置环境变量 FORCE_PUSH=1
+    force_push = "--force" in sys.argv or os.environ.get("FORCE_PUSH") == "1"
+    if data["should_push"] or force_push:
+        send_notification(data)
+    else:
+        print("今日已推送过（或未到推送时间），本次只记录快照，不推送。")
