@@ -1,42 +1,26 @@
 {
-    "initial_capital_cny": 328479,
-    "debt_cny": 117541,
-    "target_leverage": 1.369,
+    "initial_capital_cny": 344479,
+    "debt_cny": 90720,
+    "target_leverage": 1.25,
     "leverage_tolerance": 0.10,
     "weight_rel_tolerance": 0.20,
     "github_repo": "Yorinnox/mypushplus",
     "assets": {
-        "002714": {
-            "name": "牧原股份",
-            "ticker": "002714.SZ",
-            "currency": "CNY",
-            "group": "A股账户",
-            "target_w": 0.0295,
-            "qty": 300
-        },
-        "001201": {
-            "name": "东瑞股份",
-            "ticker": "001201.SZ",
-            "currency": "CNY",
-            "group": "A股账户",
-            "target_w": 0.1167,
-            "qty": 3100
-        },
         "QQQ": {
             "name": "纳指",
             "ticker": "QQQ",
             "currency": "USDT",
             "group": "币安/海外",
-            "target_w": 0.683,
-            "qty": 70.24
+            "target_w": 0.80,
+            "qty": 78.81
         },
         "BTC": {
             "name": "大饼",
             "ticker": "BTC-USD",
             "currency": "USDC",
             "group": "币安/海外",
-            "target_w": 0.1708,
-            "qty": 0.187
+            "target_w": 0.20,
+            "qty": 0.221
         }
     }
 }
